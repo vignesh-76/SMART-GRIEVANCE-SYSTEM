@@ -1,0 +1,1508 @@
+import React, { createContext, useState, useContext, useEffect } from 'react';
+import { BrowserRouter as Router, Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom';
+import './App.css';
+
+// Auth Context
+const AuthContext = createContext();
+
+export function useAuth() {
+  return useContext(AuthContext);
+}
+
+export function AuthProvider({ children }) {
+  const [user, setUser] = useState(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    const storedUser = localStorage.getItem('grievance_user');
+    if (storedUser) {
+      setUser(JSON.parse(storedUser));
+    }
+    setLoading(false);
+  }, []);
+
+  const login = (email, password) => {
+    if (email && password) {
+      const mockUser = {
+        id: Math.random().toString(36).substr(2, 9),
+        email: email,
+        name: email.split('@')[0],
+        role: email.includes('admin') ? 'admin' : 'user'
+      };
+      
+      setUser(mockUser);
+      localStorage.setItem('grievance_user', JSON.stringify(mockUser));
+      return { success: true };
+    }
+    return { success: false, error: 'Invalid credentials' };
+  };
+
+  const logout = () => {
+    setUser(null);
+    localStorage.removeItem('grievance_user');
+    localStorage.removeItem('grievance_complaints');
+  };
+
+  const value = {
+    user,
+    login,
+    logout,
+    loading
+  };
+
+  return (
+    <AuthContext.Provider value={value}>
+      {!loading && children}
+    </AuthContext.Provider>
+  );
+}
+
+// Google Maps Component
+function MapPicker({ onLocationSelect, initialLocation }) {
+  const [map, setMap] = useState(null);
+  const [marker, setMarker] = useState(null);
+  const [selectedLocation, setSelectedLocation] = useState(initialLocation);
+
+  useEffect(() => {
+    // Initialize Google Maps
+    const initMap = () => {
+      const defaultCenter = initialLocation || { lat: 28.6139, lng: 77.2090 }; // Default to New Delhi
+      
+      const mapInstance = new window.google.maps.Map(document.getElementById('map'), {
+        center: defaultCenter,
+        zoom: 15,
+        styles: [
+          {
+            featureType: 'all',
+            elementType: 'geometry',
+            stylers: [{ color: '#f5f5f5' }]
+          },
+          {
+            featureType: 'all',
+            elementType: 'labels.text.fill',
+            stylers: [{ color: '#666666' }]
+          }
+        ]
+      });
+
+      let markerInstance = null;
+
+      if (initialLocation) {
+        markerInstance = new window.google.maps.Marker({
+          position: initialLocation,
+          map: mapInstance,
+          draggable: true
+        });
+      }
+
+      // Add click listener to map
+      mapInstance.addListener('click', (e) => {
+        const location = {
+          lat: e.latLng.lat(),
+          lng: e.latLng.lng()
+        };
+
+        // Remove existing marker
+        if (markerInstance) {
+          markerInstance.setMap(null);
+        }
+
+        // Add new marker
+        markerInstance = new window.google.maps.Marker({
+          position: location,
+          map: mapInstance,
+          draggable: true
+        });
+
+        // Get address from coordinates
+        getAddressFromCoordinates(location);
+        
+        setMarker(markerInstance);
+        setSelectedLocation(location);
+        onLocationSelect(location, '');
+      });
+
+      // Add dragend listener to marker
+      if (markerInstance) {
+        markerInstance.addListener('dragend', (e) => {
+          const location = {
+            lat: e.latLng.lat(),
+            lng: e.latLng.lng()
+          };
+          getAddressFromCoordinates(location);
+          setSelectedLocation(location);
+          onLocationSelect(location, '');
+        });
+      }
+
+      setMap(mapInstance);
+      setMarker(markerInstance);
+    };
+
+    const getAddressFromCoordinates = (location) => {
+      const geocoder = new window.google.maps.Geocoder();
+      geocoder.geocode({ location }, (results, status) => {
+        if (status === 'OK' && results[0]) {
+          const address = results[0].formatted_address;
+          onLocationSelect(location, address);
+        }
+      });
+    };
+
+    // Load Google Maps script if not already loaded
+    if (!window.google) {
+      const script = document.createElement('script');
+      script.src = `https://maps.googleapis.com/maps/api/js?key=AIzaSyC4wW4pavS9w1Y8Q7Q4p4q4q4q4q4q4q4q4&libraries=places`;
+      script.async = true;
+      script.defer = true;
+      script.onload = initMap;
+      document.head.appendChild(script);
+    } else {
+      initMap();
+    }
+  }, [onLocationSelect, initialLocation]);
+
+  const handleCurrentLocation = () => {
+    if (navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(
+        (position) => {
+          const location = {
+            lat: position.coords.latitude,
+            lng: position.coords.longitude
+          };
+
+          if (marker) {
+            marker.setMap(null);
+          }
+
+          const newMarker = new window.google.maps.Marker({
+            position: location,
+            map: map,
+            draggable: true
+          });
+
+          map.setCenter(location);
+          
+          // Get address from coordinates
+          const geocoder = new window.google.maps.Geocoder();
+          geocoder.geocode({ location }, (results, status) => {
+            if (status === 'OK' && results[0]) {
+              const address = results[0].formatted_address;
+              onLocationSelect(location, address);
+            }
+          });
+
+          setMarker(newMarker);
+          setSelectedLocation(location);
+        },
+        (error) => {
+          alert('Unable to get your current location. Please allow location access.');
+        }
+      );
+    } else {
+      alert('Geolocation is not supported by this browser.');
+    }
+  };
+
+  return (
+    <div className="map-picker">
+      <div className="map-controls">
+        <button 
+          type="button" 
+          className="btn-small btn-info"
+          onClick={handleCurrentLocation}
+        >
+          📍 Use Current Location
+        </button>
+        <p className="map-instructions">
+          Click on the map to select location or use your current location
+        </p>
+      </div>
+      <div id="map" className="map-container"></div>
+      {selectedLocation && (
+        <div className="selected-location">
+          <p><strong>Selected Location:</strong></p>
+          <p>Latitude: {selectedLocation.lat.toFixed(6)}</p>
+          <p>Longitude: {selectedLocation.lng.toFixed(6)}</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Navbar Component
+function Navbar() {
+  const { user, logout } = useAuth();
+  const navigate = useNavigate();
+  const location = useLocation();
+
+  const handleLogout = () => {
+    logout();
+    navigate('/login');
+  };
+
+  return (
+    <nav className="navbar">
+      <div className="navbar-brand">
+        <h2>Smart Grievance System</h2>
+      </div>
+      
+      <div className="navbar-links">
+        <button 
+          className={location.pathname === '/' ? 'active' : ''}
+          onClick={() => navigate('/')}
+        >
+          Dashboard
+        </button>
+        <button 
+          className={location.pathname === '/complaints' ? 'active' : ''}
+          onClick={() => navigate('/complaints')}
+        >
+          My Complaints
+        </button>
+        <button 
+          className={location.pathname === '/new-complaint' ? 'active' : ''}
+          onClick={() => navigate('/new-complaint')}
+        >
+          New Complaint
+        </button>
+        {user?.role === 'admin' && (
+          <button 
+            className={location.pathname === '/admin' ? 'active' : ''}
+            onClick={() => navigate('/admin')}
+          >
+            Admin Panel
+          </button>
+        )}
+        <button 
+          className={location.pathname === '/profile' ? 'active' : ''}
+          onClick={() => navigate('/profile')}
+        >
+          Profile
+        </button>
+      </div>
+
+      <div className="navbar-user">
+        <span>Welcome, {user?.name}</span>
+        <button onClick={handleLogout} className="logout-btn">
+          Logout
+        </button>
+      </div>
+    </nav>
+  );
+}
+
+// Login Component
+function Login() {
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+  
+  const { login } = useAuth();
+  const navigate = useNavigate();
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setLoading(true);
+    setError('');
+
+    try {
+      const result = login(email, password);
+      if (result.success) {
+        navigate('/');
+      } else {
+        setError(result.error || 'Login failed');
+      }
+    } catch (err) {
+      setError('Login failed. Please try again.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="login-container">
+      <div className="login-card">
+        <div className="login-header">
+          <h1>Smart Grievance System</h1>
+          <p>Login to your account</p>
+        </div>
+        
+        <form onSubmit={handleSubmit} className="login-form">
+          {error && <div className="error-message">{error}</div>}
+          
+          <div className="form-group">
+            <label htmlFor="email">Email</label>
+            <input
+              type="email"
+              id="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              required
+              placeholder="Enter your email"
+            />
+          </div>
+
+          <div className="form-group">
+            <label htmlFor="password">Password</label>
+            <input
+              type="password"
+              id="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              required
+              placeholder="Enter your password"
+            />
+          </div>
+
+          <button 
+            type="submit" 
+            className="login-button"
+            disabled={loading}
+          >
+            {loading ? 'Logging in...' : 'Login'}
+          </button>
+        </form>
+
+        <div className="demo-accounts">
+          <h3>Demo Accounts:</h3>
+          <p><strong>User:</strong> user@example.com / any password</p>
+          <p><strong>Admin:</strong> admin@example.com / any password</p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// Dashboard Component
+function Dashboard() {
+  const { user } = useAuth();
+  const navigate = useNavigate();
+
+  // Load complaints from localStorage
+  const [allComplaints] = useState(() => {
+    const saved = localStorage.getItem('grievance_complaints');
+    return saved ? JSON.parse(saved) : [];
+  });
+
+  const userComplaints = allComplaints.filter(comp => comp.user === user?.email);
+  const adminComplaints = allComplaints;
+
+  const userStats = [
+    { title: 'Total Complaints', value: userComplaints.length, color: 'blue' },
+    { title: 'Resolved', value: userComplaints.filter(c => c.status === 'Resolved').length, color: 'green' },
+    { title: 'In Progress', value: userComplaints.filter(c => c.status === 'In Progress').length, color: 'orange' },
+    { title: 'Pending', value: userComplaints.filter(c => c.status === 'Pending').length, color: 'red' }
+  ];
+
+  const adminStats = [
+    { title: 'Total Complaints', value: adminComplaints.length, color: 'blue' },
+    { title: 'Resolved', value: adminComplaints.filter(c => c.status === 'Resolved').length, color: 'green' },
+    { title: 'In Progress', value: adminComplaints.filter(c => c.status === 'In Progress').length, color: 'orange' },
+    { title: 'Pending', value: adminComplaints.filter(c => c.status === 'Pending').length, color: 'red' }
+  ];
+
+  const stats = user?.role === 'admin' ? adminStats : userStats;
+  const recentComplaints = user?.role === 'admin' 
+    ? adminComplaints.slice(0, 5) 
+    : userComplaints.slice(0, 5);
+
+  return (
+    <div className="dashboard">
+      <Navbar />
+      <div className="dashboard-content">
+        <div className="dashboard-header">
+          <h1>Welcome back, {user?.name}!</h1>
+          <p>Here's your grievance dashboard overview</p>
+        </div>
+
+        <div className="stats-grid">
+          {stats.map((stat, index) => (
+            <div key={index} className={`stat-card ${stat.color}`}>
+              <h3>{stat.value}</h3>
+              <p>{stat.title}</p>
+            </div>
+          ))}
+        </div>
+
+        {user?.role === 'user' && (
+          <div className="dashboard-actions">
+            <button 
+              className="btn-primary"
+              onClick={() => navigate('/new-complaint')}
+            >
+              File New Complaint
+            </button>
+            <button 
+              className="btn-secondary"
+              onClick={() => navigate('/complaints')}
+            >
+              View My Complaints
+            </button>
+          </div>
+        )}
+
+        <div className="recent-complaints">
+          <h2>Recent {user?.role === 'admin' ? 'All' : 'My'} Complaints</h2>
+          {recentComplaints.length === 0 ? (
+            <div className="no-complaints">
+              <p>No complaints found.</p>
+              {user?.role === 'user' && (
+                <button 
+                  className="btn-primary"
+                  onClick={() => navigate('/new-complaint')}
+                >
+                  File Your First Complaint
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="complaints-list">
+              {recentComplaints.map(complaint => (
+                <div key={complaint.id} className="complaint-item">
+                  <div className="complaint-info">
+                    <h4>{complaint.title}</h4>
+                    <span className={`status ${complaint.status.toLowerCase().replace(' ', '-')}`}>
+                      {complaint.status}
+                    </span>
+                  </div>
+                  <div className="complaint-meta">
+                    <div className="complaint-date">{complaint.date}</div>
+                    {user?.role === 'admin' && (
+                      <div className="complaint-user">By: {complaint.user}</div>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {user?.role === 'admin' && (
+          <div className="admin-quick-access">
+            <h2>Admin Quick Access</h2>
+            <button 
+              className="btn-primary"
+              onClick={() => navigate('/admin')}
+            >
+              Manage All Complaints
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// New Complaint Component with Google Maps
+function NewComplaint() {
+  const { user } = useAuth();
+  const navigate = useNavigate();
+  
+  const [newComplaint, setNewComplaint] = useState({
+    title: '',
+    description: '',
+    category: '',
+    address: '',
+    location: null,
+    image: null
+  });
+
+  const [showMap, setShowMap] = useState(false);
+
+  const categories = [
+    'Infrastructure',
+    'Water Supply',
+    'Electricity',
+    'Garbage Collection',
+    'Sanitation',
+    'Public Safety',
+    'Healthcare',
+    'Education',
+    'Others'
+  ];
+
+  const handleLocationSelect = (location, address) => {
+    setNewComplaint({
+      ...newComplaint,
+      location: location,
+      address: address
+    });
+  };
+
+  const handleImageUpload = (e) => {
+    const file = e.target.files[0];
+    if (file) {
+      if (file.size > 5 * 1024 * 1024) {
+        alert('Image size should be less than 5MB');
+        return;
+      }
+      
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        setNewComplaint({
+          ...newComplaint,
+          image: e.target.result
+        });
+      };
+      reader.readAsDataURL(file);
+    }
+  };
+
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    
+    if (!newComplaint.location) {
+      alert('Please select a location on the map');
+      return;
+    }
+
+    // Get existing complaints from localStorage
+    const existingComplaints = JSON.parse(localStorage.getItem('grievance_complaints') || '[]');
+    
+    const complaint = {
+      id: Date.now(),
+      ...newComplaint,
+      status: 'Pending',
+      date: new Date().toISOString().split('T')[0],
+      user: user.email,
+      adminResponse: '',
+      userFeedback: '',
+      assignedTo: ''
+    };
+
+    // Add new complaint to the list
+    const updatedComplaints = [complaint, ...existingComplaints];
+    
+    // Save to localStorage
+    localStorage.setItem('grievance_complaints', JSON.stringify(updatedComplaints));
+    
+    setNewComplaint({ 
+      title: '', 
+      description: '', 
+      category: '', 
+      address: '', 
+      location: null, 
+      image: null 
+    });
+    alert('Complaint submitted successfully to Admin!');
+    navigate('/complaints');
+  };
+
+  return (
+    <div className="complaints">
+      <Navbar />
+      <div className="complaints-content">
+        <div className="complaints-header">
+          <h1>File New Complaint</h1>
+          <button 
+            className="btn-secondary"
+            onClick={() => navigate('/complaints')}
+          >
+            Back to My Complaints
+          </button>
+        </div>
+
+        <div className="complaint-form-container">
+          <div className="complaint-form-card">
+            <h2>Submit Your Grievance</h2>
+            <p className="form-description">
+              Fill out the form below to submit your complaint to the administration. 
+              Use the map to select the exact location of the issue.
+            </p>
+            
+            <form onSubmit={handleSubmit}>
+              <div className="form-group">
+                <label>Title *</label>
+                <input
+                  type="text"
+                  value={newComplaint.title}
+                  onChange={(e) => setNewComplaint({...newComplaint, title: e.target.value})}
+                  required
+                  placeholder="Enter complaint title"
+                />
+              </div>
+
+              <div className="form-group">
+                <label>Category *</label>
+                <select
+                  value={newComplaint.category}
+                  onChange={(e) => setNewComplaint({...newComplaint, category: e.target.value})}
+                  required
+                >
+                  <option value="">Select Category</option>
+                  {categories.map(cat => (
+                    <option key={cat} value={cat}>{cat}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="form-group">
+                <label>Location Selection *</label>
+                <div className="location-selection">
+                  <button 
+                    type="button"
+                    className={`btn-small ${showMap ? 'btn-primary' : 'btn-secondary'}`}
+                    onClick={() => setShowMap(!showMap)}
+                  >
+                    {showMap ? '🗺️ Hide Map' : '🗺️ Select Location on Map'}
+                  </button>
+                  
+                  {newComplaint.address && (
+                    <div className="selected-address">
+                      <p><strong>Selected Address:</strong></p>
+                      <p>{newComplaint.address}</p>
+                      {newComplaint.location && (
+                        <p className="coordinates">
+                          Coordinates: {newComplaint.location.lat.toFixed(6)}, {newComplaint.location.lng.toFixed(6)}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {showMap && (
+                  <div className="map-section">
+                    <MapPicker 
+                      onLocationSelect={handleLocationSelect}
+                      initialLocation={newComplaint.location}
+                    />
+                  </div>
+                )}
+              </div>
+
+              <div className="form-group">
+                <label>Additional Address Details (Optional)</label>
+                <textarea
+                  value={newComplaint.addressDetails || ''}
+                  onChange={(e) => setNewComplaint({...newComplaint, addressDetails: e.target.value})}
+                  rows="2"
+                  placeholder="Add any additional location details like floor number, landmark, etc."
+                />
+              </div>
+
+              <div className="form-group">
+                <label>Description *</label>
+                <textarea
+                  value={newComplaint.description}
+                  onChange={(e) => setNewComplaint({...newComplaint, description: e.target.value})}
+                  required
+                  rows="4"
+                  placeholder="Describe the issue in detail..."
+                />
+              </div>
+
+              <div className="form-group">
+                <label>Upload Image Evidence (Optional)</label>
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={handleImageUpload}
+                />
+                <small>Max file size: 5MB. Supported formats: JPG, PNG, GIF</small>
+                {newComplaint.image && (
+                  <div className="image-preview-container">
+                    <img src={newComplaint.image} alt="Preview" className="image-preview" />
+                  </div>
+                )}
+              </div>
+
+              <div className="form-actions">
+                <button 
+                  type="submit" 
+                  className="btn-primary"
+                  disabled={!newComplaint.location}
+                >
+                  {!newComplaint.location ? 'Select Location First' : 'Submit Complaint to Admin'}
+                </button>
+                <button 
+                  type="button" 
+                  className="btn-secondary"
+                  onClick={() => navigate('/complaints')}
+                >
+                  Cancel
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// My Complaints Component
+function MyComplaints() {
+  const { user } = useAuth();
+  const navigate = useNavigate();
+  
+  // Load complaints from localStorage
+  const [complaints, setComplaints] = useState(() => {
+    const saved = localStorage.getItem('grievance_complaints');
+    return saved ? JSON.parse(saved).filter(comp => comp.user === user?.email) : [];
+  });
+
+  const [selectedComplaint, setSelectedComplaint] = useState(null);
+  const [feedbackText, setFeedbackText] = useState('');
+  const [showComplaintMap, setShowComplaintMap] = useState(null);
+
+  const handleFeedbackSubmit = (complaintId) => {
+    if (!feedbackText.trim()) {
+      alert('Please enter your feedback');
+      return;
+    }
+
+    // Update complaint in localStorage
+    const allComplaints = JSON.parse(localStorage.getItem('grievance_complaints') || '[]');
+    const updatedComplaints = allComplaints.map(comp => 
+      comp.id === complaintId 
+        ? { ...comp, userFeedback: feedbackText }
+        : comp
+    );
+    
+    localStorage.setItem('grievance_complaints', JSON.stringify(updatedComplaints));
+    setComplaints(updatedComplaints.filter(comp => comp.user === user?.email));
+    setFeedbackText('');
+    setSelectedComplaint(null);
+    alert('Feedback submitted successfully!');
+  };
+
+  const ComplaintMap = ({ location, address }) => {
+    const [map, setMap] = useState(null);
+
+    useEffect(() => {
+      if (location && window.google) {
+        const mapInstance = new window.google.maps.Map(document.getElementById(`complaint-map-${location.lat}`), {
+          center: location,
+          zoom: 16,
+          styles: [
+            {
+              featureType: 'all',
+              elementType: 'geometry',
+              stylers: [{ color: '#f5f5f5' }]
+            }
+          ]
+        });
+
+        new window.google.maps.Marker({
+          position: location,
+          map: mapInstance,
+          title: 'Complaint Location'
+        });
+
+        setMap(mapInstance);
+      }
+    }, [location]);
+
+    return (
+      <div className="complaint-location-map">
+        <h4>Complaint Location</h4>
+        <p><strong>Address:</strong> {address}</p>
+        <div 
+          id={`complaint-map-${location?.lat}`} 
+          className="complaint-map-container"
+          style={{ height: '200px', width: '100%' }}
+        ></div>
+      </div>
+    );
+  };
+
+  return (
+    <div className="complaints">
+      <Navbar />
+      <div className="complaints-content">
+        <div className="complaints-header">
+          <h1>My Complaints</h1>
+          <button 
+            className="btn-primary"
+            onClick={() => navigate('/new-complaint')}
+          >
+            File New Complaint
+          </button>
+        </div>
+
+        <div className="complaints-list">
+          <h2>My Submitted Complaints ({complaints.length})</h2>
+          {complaints.length === 0 ? (
+            <div className="no-complaints">
+              <p>No complaints filed yet.</p>
+              <button 
+                className="btn-primary"
+                onClick={() => navigate('/new-complaint')}
+              >
+                File Your First Complaint
+              </button>
+            </div>
+          ) : (
+            complaints.map(complaint => (
+              <div key={complaint.id} className="complaint-card">
+                <div className="complaint-header">
+                  <div>
+                    <h3>{complaint.title}</h3>
+                    <p className="complaint-category">{complaint.category}</p>
+                  </div>
+                  <span className={`status ${complaint.status.toLowerCase().replace(' ', '-')}`}>
+                    {complaint.status}
+                  </span>
+                </div>
+                <div className="complaint-details">
+                  <p><strong>Description:</strong> {complaint.description}</p>
+                  <p><strong>Address:</strong> {complaint.address}</p>
+                  {complaint.location && (
+                    <div className="location-info">
+                      <button 
+                        className="btn-small btn-info"
+                        onClick={() => setShowComplaintMap(
+                          showComplaintMap === complaint.id ? null : complaint.id
+                        )}
+                      >
+                        {showComplaintMap === complaint.id ? '🗺️ Hide Map' : '🗺️ View on Map'}
+                      </button>
+                      {showComplaintMap === complaint.id && (
+                        <ComplaintMap 
+                          location={complaint.location} 
+                          address={complaint.address} 
+                        />
+                      )}
+                    </div>
+                  )}
+                  <p><strong>Date Filed:</strong> {complaint.date}</p>
+                  
+                  {complaint.image && (
+                    <div className="complaint-image">
+                      <p><strong>Evidence:</strong></p>
+                      <img src={complaint.image} alt="Complaint evidence" />
+                    </div>
+                  )}
+
+                  {complaint.adminResponse && (
+                    <div className="admin-response">
+                      <p><strong>Admin Response:</strong></p>
+                      <div className="response-box">
+                        {complaint.adminResponse}
+                      </div>
+                    </div>
+                  )}
+
+                  {complaint.userFeedback && (
+                    <div className="user-feedback">
+                      <p><strong>Your Feedback:</strong></p>
+                      <div className="feedback-box">
+                        {complaint.userFeedback}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="complaint-actions">
+                    <button 
+                      className="btn-small"
+                      onClick={() => setSelectedComplaint(complaint)}
+                    >
+                      View Details
+                    </button>
+                    {complaint.status === 'Resolved' && !complaint.userFeedback && (
+                      <button 
+                        className="btn-small btn-success"
+                        onClick={() => setSelectedComplaint({...complaint, showFeedback: true})}
+                      >
+                        Give Feedback
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+
+        {/* Complaint Details Modal */}
+        {selectedComplaint && !selectedComplaint.showFeedback && (
+          <div className="modal-overlay">
+            <div className="modal large-modal">
+              <div className="modal-header">
+                <h2>Complaint Details - #{selectedComplaint.id}</h2>
+                <button onClick={() => setSelectedComplaint(null)}>×</button>
+              </div>
+              <div className="modal-content">
+                <div className="detail-row">
+                  <strong>Title:</strong>
+                  <span>{selectedComplaint.title}</span>
+                </div>
+                <div className="detail-row">
+                  <strong>Category:</strong>
+                  <span>{selectedComplaint.category}</span>
+                </div>
+                <div className="detail-row">
+                  <strong>Address:</strong>
+                  <span>{selectedComplaint.address}</span>
+                </div>
+                {selectedComplaint.location && (
+                  <div className="detail-row">
+                    <strong>Location:</strong>
+                    <span>
+                      {selectedComplaint.location.lat.toFixed(6)}, {selectedComplaint.location.lng.toFixed(6)}
+                    </span>
+                  </div>
+                )}
+                <div className="detail-row">
+                  <strong>Description:</strong>
+                  <span>{selectedComplaint.description}</span>
+                </div>
+                <div className="detail-row">
+                  <strong>Status:</strong>
+                  <span className={`status ${selectedComplaint.status.toLowerCase().replace(' ', '-')}`}>
+                    {selectedComplaint.status}
+                  </span>
+                </div>
+                <div className="detail-row">
+                  <strong>Date Filed:</strong>
+                  <span>{selectedComplaint.date}</span>
+                </div>
+                {selectedComplaint.adminResponse && (
+                  <div className="detail-row">
+                    <strong>Admin Response:</strong>
+                    <span>{selectedComplaint.adminResponse}</span>
+                  </div>
+                )}
+                {selectedComplaint.userFeedback && (
+                  <div className="detail-row">
+                    <strong>Your Feedback:</strong>
+                    <span>{selectedComplaint.userFeedback}</span>
+                  </div>
+                )}
+                {selectedComplaint.image && (
+                  <div className="detail-row">
+                    <strong>Evidence:</strong>
+                    <img src={selectedComplaint.image} alt="Complaint evidence" className="modal-image" />
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Feedback Modal */}
+        {selectedComplaint && selectedComplaint.showFeedback && (
+          <div className="modal-overlay">
+            <div className="modal">
+              <div className="modal-header">
+                <h2>Provide Feedback - {selectedComplaint.title}</h2>
+                <button onClick={() => setSelectedComplaint(null)}>×</button>
+              </div>
+              <div className="modal-content">
+                <div className="form-group">
+                  <label>Your Feedback *</label>
+                  <textarea
+                    value={feedbackText}
+                    onChange={(e) => setFeedbackText(e.target.value)}
+                    rows="4"
+                    placeholder="Share your feedback about how the issue was resolved..."
+                    required
+                  />
+                </div>
+                <div className="form-actions">
+                  <button 
+                    className="btn-primary"
+                    onClick={() => handleFeedbackSubmit(selectedComplaint.id)}
+                  >
+                    Submit Feedback
+                  </button>
+                  <button 
+                    className="btn-secondary"
+                    onClick={() => setSelectedComplaint(null)}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// Admin Panel Component
+function AdminPanel() {
+  const { user } = useAuth();
+  
+  // Load all complaints from localStorage
+  const [complaints, setComplaints] = useState(() => {
+    const saved = localStorage.getItem('grievance_complaints');
+    return saved ? JSON.parse(saved) : [];
+  });
+
+  const [selectedComplaint, setSelectedComplaint] = useState(null);
+  const [adminResponse, setAdminResponse] = useState('');
+  const [showComplaintMap, setShowComplaintMap] = useState(null);
+
+  const updateStatus = (id, status) => {
+    const updatedComplaints = complaints.map(comp => 
+      comp.id === id ? { ...comp, status } : comp
+    );
+    setComplaints(updatedComplaints);
+    localStorage.setItem('grievance_complaints', JSON.stringify(updatedComplaints));
+  };
+
+  const assignComplaint = (id, assignee) => {
+    const updatedComplaints = complaints.map(comp => 
+      comp.id === id ? { ...comp, assignedTo: assignee } : comp
+    );
+    setComplaints(updatedComplaints);
+    localStorage.setItem('grievance_complaints', JSON.stringify(updatedComplaints));
+  };
+
+  const handleAdminResponse = (complaintId) => {
+    if (!adminResponse.trim()) {
+      alert('Please enter a response');
+      return;
+    }
+
+    const updatedComplaints = complaints.map(comp => 
+      comp.id === complaintId 
+        ? { ...comp, adminResponse, status: comp.status === 'Pending' ? 'In Progress' : comp.status }
+        : comp
+    );
+    
+    setComplaints(updatedComplaints);
+    localStorage.setItem('grievance_complaints', JSON.stringify(updatedComplaints));
+    setAdminResponse('');
+    setSelectedComplaint(null);
+    alert('Response sent successfully to user!');
+  };
+
+  const deleteComplaint = (id) => {
+    if (window.confirm('Are you sure you want to delete this complaint?')) {
+      const updatedComplaints = complaints.filter(comp => comp.id !== id);
+      setComplaints(updatedComplaints);
+      localStorage.setItem('grievance_complaints', JSON.stringify(updatedComplaints));
+      alert('Complaint deleted successfully!');
+    }
+  };
+
+  const ComplaintMap = ({ location, address }) => {
+    const [map, setMap] = useState(null);
+
+    useEffect(() => {
+      if (location && window.google) {
+        const mapInstance = new window.google.maps.Map(document.getElementById(`admin-complaint-map-${location.lat}`), {
+          center: location,
+          zoom: 16
+        });
+
+        new window.google.maps.Marker({
+          position: location,
+          map: mapInstance,
+          title: 'Complaint Location'
+        });
+
+        setMap(mapInstance);
+      }
+    }, [location]);
+
+    return (
+      <div className="complaint-location-map">
+        <h4>Complaint Location</h4>
+        <div 
+          id={`admin-complaint-map-${location?.lat}`} 
+          className="complaint-map-container"
+          style={{ height: '200px', width: '100%' }}
+        ></div>
+      </div>
+    );
+  };
+
+  // Stats for admin dashboard
+  const stats = [
+    { title: 'Total Complaints', value: complaints.length, color: 'blue' },
+    { title: 'Pending', value: complaints.filter(c => c.status === 'Pending').length, color: 'red' },
+    { title: 'In Progress', value: complaints.filter(c => c.status === 'In Progress').length, color: 'orange' },
+    { title: 'Resolved', value: complaints.filter(c => c.status === 'Resolved').length, color: 'green' }
+  ];
+
+  return (
+    <div className="admin-panel">
+      <Navbar />
+      <div className="admin-content">
+        <div className="admin-header">
+          <h1>Admin Dashboard</h1>
+          <p>Manage all grievances and track resolutions</p>
+        </div>
+
+        <div className="admin-stats">
+          {stats.map((stat, index) => (
+            <div key={index} className={`stat-card ${stat.color}`}>
+              <h3>{stat.value}</h3>
+              <p>{stat.title}</p>
+            </div>
+          ))}
+        </div>
+
+        <div className="recent-complaints">
+          <h2>Recent Complaints from Users</h2>
+          {complaints.length === 0 ? (
+            <div className="no-complaints">
+              <p>No complaints received from users yet.</p>
+            </div>
+          ) : (
+            <div className="complaints-list">
+              {complaints.slice(0, 5).map(complaint => (
+                <div key={complaint.id} className="complaint-item">
+                  <div className="complaint-info">
+                    <h4>{complaint.title}</h4>
+                    <span className={`status ${complaint.status.toLowerCase().replace(' ', '-')}`}>
+                      {complaint.status}
+                    </span>
+                  </div>
+                  <div className="complaint-meta">
+                    <div className="complaint-date">{complaint.date}</div>
+                    <div className="complaint-user">By: {complaint.user}</div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="complaints-table">
+          <h2>All User Complaints</h2>
+          <div className="table-container">
+            <table>
+              <thead>
+                <tr>
+                  <th>ID</th>
+                  <th>Title</th>
+                  <th>Category</th>
+                  <th>User</th>
+                  <th>Location</th>
+                  <th>Date</th>
+                  <th>Status</th>
+                  <th>Assigned To</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {complaints.map(complaint => (
+                  <tr key={complaint.id}>
+                    <td>{complaint.id}</td>
+                    <td>{complaint.title}</td>
+                    <td>{complaint.category}</td>
+                    <td>{complaint.user}</td>
+                    <td className="address-cell">
+                      {complaint.address ? (
+                        <div>
+                          <div>{complaint.address.split(',')[0]}</div>
+                          <small>
+                            {complaint.location ? 
+                              `${complaint.location.lat.toFixed(4)}, ${complaint.location.lng.toFixed(4)}` : 
+                              'No coordinates'
+                            }
+                          </small>
+                        </div>
+                      ) : 'No address'}
+                    </td>
+                    <td>{complaint.date}</td>
+                    <td>
+                      <select
+                        value={complaint.status}
+                        onChange={(e) => updateStatus(complaint.id, e.target.value)}
+                        className={`status-select ${complaint.status.toLowerCase().replace(' ', '-')}`}
+                      >
+                        <option value="Pending">Pending</option>
+                        <option value="In Progress">In Progress</option>
+                        <option value="Resolved">Resolved</option>
+                      </select>
+                    </td>
+                    <td>
+                      <select
+                        value={complaint.assignedTo || ''}
+                        onChange={(e) => assignComplaint(complaint.id, e.target.value)}
+                      >
+                        <option value="">Unassigned</option>
+                        <option value="Admin">Admin</option>
+                        <option value="Department A">Department A</option>
+                        <option value="Department B">Department B</option>
+                        <option value="Department C">Department C</option>
+                      </select>
+                    </td>
+                    <td>
+                      <div className="action-buttons">
+                        <button 
+                          className="btn-small btn-info"
+                          onClick={() => setSelectedComplaint({...complaint, action: 'view'})}
+                        >
+                          View
+                        </button>
+                        <button 
+                          className="btn-small btn-warning"
+                          onClick={() => setSelectedComplaint({...complaint, action: 'respond'})}
+                        >
+                          Respond
+                        </button>
+                        {complaint.location && (
+                          <button 
+                            className="btn-small btn-success"
+                            onClick={() => setShowComplaintMap(
+                              showComplaintMap === complaint.id ? null : complaint.id
+                            )}
+                          >
+                            {showComplaintMap === complaint.id ? '🗺️ Hide' : '🗺️ Map'}
+                          </button>
+                        )}
+                        <button 
+                          className="btn-small btn-danger"
+                          onClick={() => deleteComplaint(complaint.id)}
+                        >
+                          Delete
+                        </button>
+                      </div>
+                      {showComplaintMap === complaint.id && complaint.location && (
+                        <div className="inline-map">
+                          <ComplaintMap 
+                            location={complaint.location} 
+                            address={complaint.address} 
+                          />
+                        </div>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        {/* View Complaint Modal */}
+        {selectedComplaint && selectedComplaint.action === 'view' && (
+          <div className="modal-overlay">
+            <div className="modal large-modal">
+              <div className="modal-header">
+                <h2>Complaint Details - #{selectedComplaint.id}</h2>
+                <button onClick={() => setSelectedComplaint(null)}>×</button>
+              </div>
+              <div className="modal-content">
+                <div className="detail-row">
+                  <strong>Title:</strong>
+                  <span>{selectedComplaint.title}</span>
+                </div>
+                <div className="detail-row">
+                  <strong>Category:</strong>
+                  <span>{selectedComplaint.category}</span>
+                </div>
+                <div className="detail-row">
+                  <strong>Address:</strong>
+                  <span>{selectedComplaint.address}</span>
+                </div>
+                {selectedComplaint.location && (
+                  <>
+                    <div className="detail-row">
+                      <strong>Coordinates:</strong>
+                      <span>
+                        {selectedComplaint.location.lat.toFixed(6)}, {selectedComplaint.location.lng.toFixed(6)}
+                      </span>
+                    </div>
+                    <div className="detail-row">
+                      <strong>Location Map:</strong>
+                      <ComplaintMap 
+                        location={selectedComplaint.location} 
+                        address={selectedComplaint.address} 
+                      />
+                    </div>
+                  </>
+                )}
+                <div className="detail-row">
+                  <strong>Description:</strong>
+                  <span>{selectedComplaint.description}</span>
+                </div>
+                <div className="detail-row">
+                  <strong>User:</strong>
+                  <span>{selectedComplaint.user}</span>
+                </div>
+                <div className="detail-row">
+                  <strong>Date:</strong>
+                  <span>{selectedComplaint.date}</span>
+                </div>
+                <div className="detail-row">
+                  <strong>Status:</strong>
+                  <span className={`status ${selectedComplaint.status.toLowerCase().replace(' ', '-')}`}>
+                    {selectedComplaint.status}
+                  </span>
+                </div>
+                <div className="detail-row">
+                  <strong>Assigned To:</strong>
+                  <span>{selectedComplaint.assignedTo || 'Unassigned'}</span>
+                </div>
+                {selectedComplaint.adminResponse && (
+                  <div className="detail-row">
+                    <strong>Your Response:</strong>
+                    <span>{selectedComplaint.adminResponse}</span>
+                  </div>
+                )}
+                {selectedComplaint.userFeedback && (
+                  <div className="detail-row">
+                    <strong>User Feedback:</strong>
+                    <span>{selectedComplaint.userFeedback}</span>
+                  </div>
+                )}
+                {selectedComplaint.image && (
+                  <div className="detail-row">
+                    <strong>Evidence:</strong>
+                    <img src={selectedComplaint.image} alt="Complaint evidence" className="modal-image" />
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Admin Response Modal */}
+        {selectedComplaint && selectedComplaint.action === 'respond' && (
+          <div className="modal-overlay">
+            <div className="modal">
+              <div className="modal-header">
+                <h2>Send Response - {selectedComplaint.title}</h2>
+                <button onClick={() => setSelectedComplaint(null)}>×</button>
+              </div>
+              <div className="modal-content">
+                <div className="form-group">
+                  <label>Your Response to User *</label>
+                  <textarea
+                    value={adminResponse}
+                    onChange={(e) => setAdminResponse(e.target.value)}
+                    rows="4"
+                    placeholder="Enter your response to the user about the complaint status..."
+                    required
+                  />
+                </div>
+                <div className="form-actions">
+                  <button 
+                    className="btn-primary"
+                    onClick={() => handleAdminResponse(selectedComplaint.id)}
+                  >
+                    Send Response to User
+                  </button>
+                  <button 
+                    className="btn-secondary"
+                    onClick={() => setSelectedComplaint(null)}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// Profile Component
+function Profile() {
+  const { user } = useAuth();
+
+  // Load user's complaints from localStorage
+  const userComplaints = JSON.parse(localStorage.getItem('grievance_complaints') || '[]')
+    .filter(comp => comp.user === user?.email);
+
+  const stats = [
+    { title: 'Total Complaints', value: userComplaints.length, color: 'blue' },
+    { title: 'Resolved', value: userComplaints.filter(c => c.status === 'Resolved').length, color: 'green' },
+    { title: 'In Progress', value: userComplaints.filter(c => c.status === 'In Progress').length, color: 'orange' },
+    { title: 'Pending', value: userComplaints.filter(c => c.status === 'Pending').length, color: 'red' }
+  ];
+
+  return (
+    <div className="profile">
+      <Navbar />
+      <div className="profile-content">
+        <div className="profile-header">
+          <h1>User Profile</h1>
+        </div>
+
+        <div className="profile-card">
+          <div className="profile-info">
+            <div className="profile-avatar">
+              {user?.name?.charAt(0).toUpperCase()}
+            </div>
+            <div className="profile-details">
+              <h2>{user?.name}</h2>
+              <p><strong>Email:</strong> {user?.email}</p>
+              <p><strong>Role:</strong> <span className="role-badge">{user?.role}</span></p>
+              <p><strong>User ID:</strong> {user?.id}</p>
+            </div>
+          </div>
+
+          <div className="profile-stats">
+            <h3>Complaint Statistics</h3>
+            <div className="stats-grid">
+              {stats.map((stat, index) => (
+                <div key={index} className="stat-item">
+                  <span className="stat-number">{stat.value}</span>
+                  <span className="stat-label">{stat.title}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// Protected Route Component
+function ProtectedRoute({ children }) {
+  const { user } = useAuth();
+  return user ? children : <Navigate to="/login" />;
+}
+
+function AdminRoute({ children }) {
+  const { user } = useAuth();
+  return user && user.role === 'admin' ? children : <Navigate to="/" />;
+}
+
+// Main App Component
+function App() {
+  return (
+    <AuthProvider>
+      <Router>
+        <div className="App">
+          <Routes>
+            <Route path="/login" element={<Login />} />
+            <Route path="/" element={
+              <ProtectedRoute>
+                <Dashboard />
+              </ProtectedRoute>
+            } />
+            <Route path="/complaints" element={
+              <ProtectedRoute>
+                <MyComplaints />
+              </ProtectedRoute>
+            } />
+            <Route path="/new-complaint" element={
+              <ProtectedRoute>
+                <NewComplaint />
+              </ProtectedRoute>
+            } />
+            <Route path="/admin" element={
+              <ProtectedRoute>
+                <AdminRoute>
+                  <AdminPanel />
+                </AdminRoute>
+              </ProtectedRoute>
+            } />
+            <Route path="/profile" element={
+              <ProtectedRoute>
+                <Profile />
+              </ProtectedRoute>
+            } />
+          </Routes>
+        </div>
+      </Router>
+    </AuthProvider>
+  );
+}
+
+export default App;
